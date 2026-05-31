@@ -1,0 +1,816 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Stock Count Scanner</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://unpkg.com/@zxing/library@0.18.6/umd/index.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=DM+Sans:wght@300;400;500;600&display=swap');
+
+  :root {
+    --bg: #0d0f12;
+    --surface: #161a1f;
+    --border: #252b32;
+    --accent: #00e5a0;
+    --accent2: #ff6b35;
+    --text: #e8ecf0;
+    --muted: #5a6470;
+    --danger: #ff4757;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'DM Sans', sans-serif;
+    min-height: 100vh;
+  }
+
+  header {
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    padding: 14px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    position: sticky;
+    top: 0;
+    z-index: 200;
+  }
+
+  .logo { font-family: 'Space Mono', monospace; font-size: 15px; color: var(--accent); letter-spacing: 1px; }
+  .logo span { color: var(--muted); }
+  .header-stats { display: flex; gap: 18px; font-size: 13px; color: var(--muted); }
+  .header-stats strong { color: var(--text); font-family: 'Space Mono', monospace; }
+
+  main { max-width: 720px; margin: 0 auto; padding: 16px 14px 110px; }
+
+  /* ── SCAN CARD ── */
+  .scan-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 18px;
+    margin-bottom: 16px;
+    position: relative;
+    overflow: hidden;
+  }
+  .scan-card::before {
+    content: '';
+    position: absolute; top: 0; left: 0; right: 0; height: 2px;
+    background: linear-gradient(90deg, var(--accent), transparent);
+  }
+
+  .scan-label {
+    font-size: 11px; font-weight: 600; letter-spacing: 2px;
+    text-transform: uppercase; color: var(--muted); margin-bottom: 12px;
+  }
+
+  .scan-row { display: flex; gap: 8px; align-items: stretch; }
+
+  .barcode-input {
+    flex: 1;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 13px 14px;
+    color: var(--text);
+    font-family: 'Space Mono', monospace;
+    font-size: 16px;
+    outline: none;
+    transition: border-color 0.2s;
+    min-width: 0;
+  }
+  .barcode-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(0,229,160,0.08); }
+  .barcode-input::placeholder { color: var(--muted); font-size: 13px; }
+
+  .cam-btn {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 0 16px;
+    color: var(--accent);
+    font-size: 22px;
+    cursor: pointer;
+    transition: all 0.15s;
+    display: flex; align-items: center; justify-content: center;
+    white-space: nowrap;
+  }
+  .cam-btn:hover { border-color: var(--accent); background: rgba(0,229,160,0.06); }
+  .cam-btn.active { background: var(--accent); color: #000; border-color: var(--accent); }
+
+  .add-btn {
+    background: var(--accent);
+    color: #000; border: none; border-radius: 10px;
+    padding: 0 18px;
+    font-family: 'DM Sans', sans-serif;
+    font-weight: 600; font-size: 14px; cursor: pointer;
+    white-space: nowrap; transition: opacity 0.15s, transform 0.1s;
+  }
+  .add-btn:hover { opacity: 0.9; }
+  .add-btn:active { transform: scale(0.97); }
+
+  /* ── HINT BOX ── */
+  .hint-box {
+    margin-top: 10px;
+    padding: 9px 13px;
+    background: rgba(0,229,160,0.05);
+    border: 1px solid rgba(0,229,160,0.15);
+    border-radius: 8px;
+    font-size: 12px;
+    color: var(--muted);
+    line-height: 1.5;
+  }
+  .hint-box strong { color: var(--accent); }
+
+  /* ── CAMERA VIEWFINDER ── */
+  #camera-section {
+    display: none;
+    margin-top: 14px;
+    border-radius: 12px;
+    overflow: hidden;
+    position: relative;
+    background: #000;
+  }
+  #camera-section.open { display: block; animation: slideDown 0.25s ease; }
+
+  @keyframes slideDown {
+    from { opacity: 0; transform: translateY(-8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  #video {
+    width: 100%;
+    display: block;
+    max-height: 260px;
+    object-fit: cover;
+  }
+
+  .viewfinder-overlay {
+    position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    pointer-events: none;
+  }
+
+  .vf-box {
+    width: 72%; max-width: 280px;
+    aspect-ratio: 3/1.2;
+    border: 2px solid var(--accent);
+    border-radius: 8px;
+    box-shadow: 0 0 0 2000px rgba(0,0,0,0.45);
+    position: relative;
+  }
+
+  .vf-box::before, .vf-box::after,
+  .vf-corner-bl, .vf-corner-br {
+    content: ''; position: absolute;
+    width: 18px; height: 18px;
+    border-color: var(--accent); border-style: solid;
+  }
+  .vf-box::before { top: -2px; left: -2px; border-width: 3px 0 0 3px; border-radius: 4px 0 0 0; }
+  .vf-box::after  { top: -2px; right: -2px; border-width: 3px 3px 0 0; border-radius: 0 4px 0 0; }
+  .vf-corner-bl   { bottom: -2px; left: -2px; border-width: 0 0 3px 3px; border-radius: 0 0 0 4px; }
+  .vf-corner-br   { bottom: -2px; right: -2px; border-width: 0 3px 3px 0; border-radius: 0 0 4px 0; }
+
+  .scan-line {
+    position: absolute; left: 0; right: 0; height: 2px;
+    background: linear-gradient(90deg, transparent, var(--accent), transparent);
+    animation: scanMove 1.8s ease-in-out infinite;
+    top: 0;
+  }
+  @keyframes scanMove {
+    0%   { top: 10%; opacity: 1; }
+    50%  { top: 88%; opacity: 1; }
+    100% { top: 10%; opacity: 1; }
+  }
+
+  .cam-status {
+    position: absolute; bottom: 0; left: 0; right: 0;
+    background: rgba(0,0,0,0.7);
+    padding: 8px 14px;
+    font-size: 12px; color: var(--muted);
+    text-align: center;
+    backdrop-filter: blur(4px);
+  }
+  .cam-status.detecting { color: var(--accent2); }
+  .cam-status.found { color: var(--accent); font-weight: 600; }
+
+  /* camera blocked message */
+  .cam-blocked {
+    display: none;
+    margin-top: 12px;
+    padding: 12px 14px;
+    background: rgba(255,107,53,0.08);
+    border: 1px solid rgba(255,107,53,0.2);
+    border-radius: 10px;
+    font-size: 13px;
+    color: var(--accent2);
+    line-height: 1.6;
+  }
+  .cam-blocked.show { display: block; }
+
+  /* ── QTY ROW ── */
+  .qty-row {
+    display: flex; align-items: center; gap: 8px; margin-top: 12px;
+    flex-wrap: wrap;
+  }
+  .qty-label { font-size: 13px; color: var(--muted); }
+  .qty-btns { display: flex; gap: 5px; }
+  .qty-chip {
+    background: var(--bg); border: 1px solid var(--border);
+    border-radius: 8px; padding: 5px 12px;
+    color: var(--text); font-family: 'Space Mono', monospace;
+    font-size: 13px; cursor: pointer; transition: all 0.15s;
+  }
+  .qty-chip:hover, .qty-chip.active {
+    background: var(--accent); color: #000; border-color: var(--accent);
+  }
+  .qty-input {
+    width: 64px; background: var(--bg); border: 1px solid var(--border);
+    border-radius: 8px; padding: 5px 8px;
+    color: var(--text); font-family: 'Space Mono', monospace;
+    font-size: 14px; text-align: center; outline: none;
+  }
+  .qty-input:focus { border-color: var(--accent); }
+
+  /* ── FLASH ── */
+  .flash {
+    display: none; align-items: center; gap: 8px;
+    margin-top: 10px; padding: 9px 13px;
+    border-radius: 8px; font-size: 13px; font-weight: 500;
+  }
+  .flash.show { display: flex; animation: flashIn 0.25s ease; }
+  .flash.new     { background: rgba(0,229,160,0.1); color: var(--accent);  border: 1px solid rgba(0,229,160,0.2); }
+  .flash.updated { background: rgba(255,107,53,0.1); color: var(--accent2); border: 1px solid rgba(255,107,53,0.2); }
+  @keyframes flashIn {
+    from { opacity: 0; transform: translateY(-4px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+
+  /* ── TABLE ── */
+  .section-title {
+    font-size: 11px; font-weight: 600; letter-spacing: 1.5px;
+    text-transform: uppercase; color: var(--muted); margin-bottom: 8px;
+  }
+  .search-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+  .search-input {
+    flex: 1; background: var(--surface); border: 1px solid var(--border);
+    border-radius: 10px; padding: 9px 13px;
+    color: var(--text); font-family: 'DM Sans', sans-serif;
+    font-size: 14px; outline: none;
+  }
+  .search-input:focus { border-color: var(--muted); }
+  .search-input::placeholder { color: var(--muted); }
+  .filter-count { font-size: 12px; color: var(--muted); white-space: nowrap; }
+
+  .table-wrap {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 16px; overflow: hidden;
+  }
+  table { width: 100%; border-collapse: collapse; }
+  thead tr { background: var(--bg); border-bottom: 1px solid var(--border); }
+  th {
+    padding: 11px 14px; text-align: left;
+    font-size: 10px; font-weight: 600; letter-spacing: 1.5px;
+    text-transform: uppercase; color: var(--muted);
+  }
+  th.right, td.right { text-align: right; }
+  th.center, td.center { text-align: center; }
+  tbody tr {
+    border-bottom: 1px solid rgba(37,43,50,0.6);
+    transition: background 0.15s;
+    animation: rowIn 0.2s ease;
+  }
+  @keyframes rowIn {
+    from { opacity: 0; transform: translateX(-6px); }
+    to   { opacity: 1; transform: translateX(0); }
+  }
+  tbody tr:hover { background: rgba(255,255,255,0.02); }
+  tbody tr:last-child { border-bottom: none; }
+  td { padding: 11px 14px; font-size: 14px; }
+  .barcode-cell { font-family: 'Space Mono', monospace; font-size: 11px; color: var(--muted); }
+  .inline-edit {
+    background: var(--bg); border: 1px solid var(--border);
+    border-radius: 6px; padding: 4px 7px;
+    color: var(--text); font-family: 'Space Mono', monospace;
+    font-size: 14px; width: 64px; text-align: center; outline: none;
+  }
+  .inline-edit:focus { border-color: var(--accent); }
+  .del-btn {
+    background: none; border: none; color: var(--muted);
+    cursor: pointer; font-size: 15px; padding: 4px 8px;
+    border-radius: 6px; transition: all 0.15s;
+  }
+  .del-btn:hover { background: rgba(255,71,87,0.1); color: var(--danger); }
+  .empty-state { text-align: center; padding: 44px 20px; color: var(--muted); }
+  .empty-icon { font-size: 38px; margin-bottom: 10px; }
+  .empty-state p { font-size: 14px; }
+
+  /* ── BOTTOM BAR ── */
+  .bottom-bar {
+    position: fixed; bottom: 0; left: 0; right: 0;
+    background: var(--surface); border-top: 1px solid var(--border);
+    padding: 10px 16px;
+    display: flex; gap: 8px; justify-content: center;
+  }
+  .export-btn {
+    background: var(--accent); color: #000; border: none;
+    border-radius: 10px; padding: 12px 26px;
+    font-family: 'DM Sans', sans-serif; font-weight: 600;
+    font-size: 14px; cursor: pointer; transition: opacity 0.15s;
+    display: flex; align-items: center; gap: 7px;
+  }
+  .export-btn:hover { opacity: 0.85; }
+  .clear-btn {
+    background: transparent; color: var(--muted);
+    border: 1px solid var(--border); border-radius: 10px;
+    padding: 12px 18px; font-family: 'DM Sans', sans-serif;
+    font-size: 14px; cursor: pointer; transition: all 0.15s;
+  }
+  .clear-btn:hover { border-color: var(--danger); color: var(--danger); }
+
+  /* ── QTY MODAL (after camera scan) ── */
+  .modal-bg {
+    display: none; position: fixed; inset: 0;
+    background: rgba(0,0,0,0.75); z-index: 500;
+    align-items: center; justify-content: center;
+    backdrop-filter: blur(4px);
+    padding: 20px;
+  }
+  .modal-bg.open { display: flex; animation: fadeIn 0.2s ease; }
+  @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+  .modal {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 20px; padding: 28px 24px;
+    width: 100%; max-width: 340px;
+    text-align: center;
+    animation: popIn 0.25s cubic-bezier(0.34,1.56,0.64,1);
+  }
+  @keyframes popIn {
+    from { transform: scale(0.85); opacity: 0; }
+    to   { transform: scale(1);    opacity: 1; }
+  }
+  .modal-barcode {
+    font-family: 'Space Mono', monospace; font-size: 14px;
+    color: var(--accent); margin-bottom: 6px;
+    word-break: break-all;
+  }
+  .modal-title { font-size: 13px; color: var(--muted); margin-bottom: 20px; }
+  .modal-qty-row {
+    display: flex; align-items: center; justify-content: center;
+    gap: 16px; margin-bottom: 24px;
+  }
+  .modal-qty-btn {
+    width: 48px; height: 48px;
+    background: var(--bg); border: 1px solid var(--border);
+    border-radius: 12px; color: var(--text);
+    font-size: 22px; cursor: pointer; transition: all 0.15s;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .modal-qty-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .modal-qty-num {
+    font-family: 'Space Mono', monospace;
+    font-size: 40px; font-weight: 700;
+    color: var(--accent); min-width: 60px;
+    text-align: center; background: none; border: none;
+    outline: none;
+  }
+  .modal-confirm {
+    width: 100%; background: var(--accent); color: #000;
+    border: none; border-radius: 12px;
+    padding: 14px; font-family: 'DM Sans', sans-serif;
+    font-weight: 600; font-size: 16px; cursor: pointer;
+    transition: opacity 0.15s; margin-bottom: 10px;
+  }
+  .modal-confirm:hover { opacity: 0.88; }
+  .modal-cancel {
+    background: none; border: none; color: var(--muted);
+    font-size: 14px; cursor: pointer; padding: 4px;
+  }
+  .modal-cancel:hover { color: var(--text); }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">STOCK<span>/</span>COUNT</div>
+  <div class="header-stats">
+    <div>Items: <strong id="hdr-items">0</strong></div>
+    <div>Units: <strong id="hdr-units">0</strong></div>
+  </div>
+</header>
+
+<main>
+
+  <!-- SCAN CARD -->
+  <div class="scan-card">
+    <div class="scan-label">Scan or type barcode</div>
+    <div class="scan-row">
+      <input type="text" id="barcode-in" class="barcode-input"
+        placeholder="Scan with USB scanner or type here…"
+        autofocus autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+      <button class="cam-btn" id="cam-toggle-btn" onclick="toggleCamera()" title="Use phone/webcam camera">📷</button>
+      <button class="add-btn" onclick="addScanFromInput()">ADD</button>
+    </div>
+
+    <!-- hint -->
+    <div class="hint-box">
+      <strong>USB/Bluetooth scanner?</strong> Just plug it in and scan — it types the barcode automatically.<br>
+      <strong>Camera?</strong> Works on phone when opened via a web link (needs HTTPS).
+    </div>
+
+    <!-- camera blocked message -->
+    <div class="cam-blocked" id="cam-blocked"></div>
+
+    <!-- CAMERA VIEWFINDER -->
+    <div id="camera-section">
+      <video id="video" playsinline muted></video>
+      <div class="viewfinder-overlay">
+        <div class="vf-box">
+          <div class="scan-line"></div>
+          <div class="vf-corner-bl"></div>
+          <div class="vf-corner-br"></div>
+        </div>
+      </div>
+      <div class="cam-status" id="cam-status">Point camera at barcode…</div>
+    </div>
+
+    <div class="qty-row">
+      <span class="qty-label">Default qty:</span>
+      <div class="qty-btns">
+        <button class="qty-chip active" onclick="setQty(1, this)">×1</button>
+        <button class="qty-chip" onclick="setQty(2, this)">×2</button>
+        <button class="qty-chip" onclick="setQty(5, this)">×5</button>
+        <button class="qty-chip" onclick="setQty(10, this)">×10</button>
+      </div>
+      <input type="number" id="custom-qty" class="qty-input" value="1" min="1" oninput="setCustomQty(this)">
+    </div>
+    <div id="flash" class="flash"></div>
+  </div>
+
+  <!-- TABLE -->
+  <div class="section-title">Scanned items</div>
+  <div class="search-bar">
+    <input type="text" class="search-input" id="search-in" placeholder="Search barcode or name..." oninput="renderTable()">
+    <span class="filter-count" id="filter-count"></span>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Barcode</th>
+          <th>Name / Notes</th>
+          <th class="right">Qty</th>
+          <th class="center">Scans</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody id="tbl-body"></tbody>
+    </table>
+    <div id="empty-state" class="empty-state">
+      <div class="empty-icon">📦</div>
+      <p>No items yet — scan a barcode or type one above</p>
+    </div>
+  </div>
+</main>
+
+<div class="bottom-bar">
+  <button class="export-btn" onclick="exportExcel()">⬇ Export to Excel</button>
+  <button class="clear-btn" onclick="clearAll()">Clear All</button>
+</div>
+
+<!-- QTY MODAL (shown after camera detects a barcode) -->
+<div class="modal-bg" id="modal-bg">
+  <div class="modal">
+    <div class="modal-barcode" id="modal-barcode"></div>
+    <div class="modal-title">How many units?</div>
+    <div class="modal-qty-row">
+      <button class="modal-qty-btn" onclick="modalAdjust(-1)">−</button>
+      <input type="number" class="modal-qty-num" id="modal-qty-num" value="1" min="1">
+      <button class="modal-qty-btn" onclick="modalAdjust(1)">+</button>
+    </div>
+    <button class="modal-confirm" onclick="confirmModalScan()">✓ Confirm</button><br>
+    <button class="modal-cancel" onclick="closeModal()">Cancel</button>
+  </div>
+</div>
+
+<script>
+  // ── State ──
+  let items = JSON.parse(localStorage.getItem('stockcount') || '[]');
+  let currentQty = 1;
+  let cameraOpen = false;
+  let codeReader = null;
+  let pendingBarcode = null;
+  let scanCooldown = false;
+
+  // ── Persist ──
+  function save() {
+    localStorage.setItem('stockcount', JSON.stringify(items));
+    updateHeader();
+  }
+  function updateHeader() {
+    document.getElementById('hdr-items').textContent = items.length;
+    document.getElementById('hdr-units').textContent = items.reduce((a,i) => a+i.qty, 0);
+  }
+
+  // ── Qty ──
+  function setQty(n, el) {
+    currentQty = n;
+    document.querySelectorAll('.qty-chip').forEach(b => b.classList.remove('active'));
+    el.classList.add('active');
+    document.getElementById('custom-qty').value = n;
+  }
+  function setCustomQty(el) {
+    currentQty = parseInt(el.value) || 1;
+    document.querySelectorAll('.qty-chip').forEach(b => b.classList.remove('active'));
+  }
+
+  // ── Flash ──
+  function showFlash(msg, type) {
+    const f = document.getElementById('flash');
+    f.className = `flash show ${type}`;
+    f.textContent = msg;
+    clearTimeout(f._t);
+    f._t = setTimeout(() => f.classList.remove('show'), 2200);
+  }
+
+  // ── Add item ──
+  function addItem(code, qty) {
+    const existing = items.find(i => i.barcode === code);
+    if (existing) {
+      existing.qty += qty;
+      existing.scans += 1;
+      showFlash(`+${qty} added to ${code}  (total: ${existing.qty})`, 'updated');
+    } else {
+      items.unshift({ barcode: code, name: '', qty, scans: 1, ts: Date.now() });
+      showFlash(`New item: ${code}  ×${qty}`, 'new');
+    }
+    save();
+    renderTable();
+  }
+
+  function addScanFromInput() {
+    const inp = document.getElementById('barcode-in');
+    const code = inp.value.trim();
+    if (!code) return;
+    addItem(code, currentQty);
+    inp.value = '';
+    inp.focus();
+  }
+
+  // Auto-submit on Enter (works with USB barcode scanners too)
+  document.getElementById('barcode-in').addEventListener('keydown', e => {
+    if (e.key === 'Enter') addScanFromInput();
+  });
+
+  // Keep focus on input when clicking elsewhere (good for scanner workflow)
+  document.addEventListener('click', e => {
+    const inp = document.getElementById('barcode-in');
+    const skip = ['cam-toggle-btn','add-btn','cam-btn','modal-bg','modal','del-btn','inline-edit','search-in','qty-chip','qty-input','modal-qty-btn','modal-confirm','modal-cancel','modal-qty-num','clear-btn','export-btn'];
+    if (!skip.some(cls => e.target.closest && (e.target.id === cls || e.target.classList.contains(cls) || e.target.closest('.modal-bg') || e.target.closest('.bottom-bar') || e.target.closest('.search-bar') || e.target.closest('table')))) {
+      inp.focus();
+    }
+  });
+
+  // ── Camera ──
+  async function toggleCamera() {
+    if (cameraOpen) {
+      stopCamera();
+    } else {
+      await startCamera();
+    }
+  }
+
+  async function startCamera() {
+    const section = document.getElementById('camera-section');
+    const btn = document.getElementById('cam-toggle-btn');
+    const status = document.getElementById('cam-status');
+    const video = document.getElementById('video');
+    const blockedMsg = document.getElementById('cam-blocked');
+
+    blockedMsg.classList.remove('show');
+    section.style.display = 'block';
+    section.classList.add('open');
+    btn.classList.add('active');
+    btn.title = 'Stop camera';
+    cameraOpen = true;
+    status.textContent = 'Starting camera…';
+    status.className = 'cam-status';
+
+    // Camera requires HTTPS (except localhost)
+    const isSecure = location.protocol === 'https:'
+      || location.hostname === 'localhost'
+      || location.hostname === '127.0.0.1';
+
+    if (!isSecure) {
+      section.classList.remove('open');
+      section.style.display = 'none';
+      btn.classList.remove('active');
+      cameraOpen = false;
+      blockedMsg.innerHTML = '📵 <strong>Camera not available on local files.</strong><br>To use camera scanning: upload this file to GitHub Pages or any HTTPS website, then open that link on your phone.<br><br>On desktop, plug in a <strong>USB barcode scanner</strong> — it types the code automatically.';
+      blockedMsg.classList.add('show');
+      return;
+    }
+
+    try {
+      let stream;
+      try {
+        // Best for phones — exact back camera
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { exact: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }
+        });
+      } catch (e1) {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }
+          });
+        } catch (e2) {
+          stream = await navigator.mediaDevices.getUserMedia({ video: true });
+        }
+      }
+
+      video.setAttribute('playsinline', 'true');
+      video.srcObject = stream;
+      await video.play();
+
+      codeReader = new ZXing.BrowserMultiFormatReader();
+      codeReader.decodeFromStream(stream, video, (result, err) => {
+        if (result) {
+          const code = result.getText();
+          if (!scanCooldown) {
+            scanCooldown = true;
+            onBarcodeDetected(code);
+            setTimeout(() => { scanCooldown = false; }, 2500);
+          }
+        }
+      });
+
+      status.textContent = 'Point camera at barcode…';
+      status.className = 'cam-status';
+
+    } catch (e) {
+      cameraOpen = false;
+      section.classList.remove('open');
+      section.style.display = 'none';
+      btn.classList.remove('active');
+
+      let msg;
+      if (e.name === 'NotAllowedError' || e.name === 'PermissionDeniedError') {
+        msg = '🚫 <strong>Camera permission denied.</strong><br>Tap Allow when your browser asks, or check your browser/phone camera permissions.';
+      } else if (e.name === 'NotFoundError' || e.name === 'DevicesNotFoundError') {
+        msg = '🚫 <strong>No camera found</strong> on this device.';
+      } else {
+        msg = '🚫 Camera error: ' + (e.message || e.name || 'unknown');
+      }
+      blockedMsg.innerHTML = msg;
+      blockedMsg.classList.add('show');
+    }
+  }
+
+  function stopCamera() {
+    if (codeReader) { codeReader.reset(); codeReader = null; }
+    const video = document.getElementById('video');
+    if (video.srcObject) {
+      video.srcObject.getTracks().forEach(t => t.stop());
+      video.srcObject = null;
+    }
+    const section = document.getElementById('camera-section');
+    const btn = document.getElementById('cam-toggle-btn');
+    const blockedMsg = document.getElementById('cam-blocked');
+    section.classList.remove('open');
+    section.style.display = '';
+    btn.classList.remove('active');
+    btn.title = 'Use phone/webcam camera';
+    blockedMsg.classList.remove('show');
+    cameraOpen = false;
+  }
+
+  function onBarcodeDetected(code) {
+    const status = document.getElementById('cam-status');
+    status.textContent = '✓ Detected: ' + code;
+    status.className = 'cam-status found';
+    setTimeout(() => {
+      status.textContent = 'Point camera at barcode…';
+      status.className = 'cam-status';
+    }, 2000);
+
+    pendingBarcode = code;
+    document.getElementById('modal-barcode').textContent = code;
+    document.getElementById('modal-qty-num').value = currentQty;
+    document.getElementById('modal-bg').classList.add('open');
+  }
+
+  // ── Modal ──
+  function modalAdjust(delta) {
+    const inp = document.getElementById('modal-qty-num');
+    inp.value = Math.max(1, (parseInt(inp.value) || 1) + delta);
+  }
+
+  function confirmModalScan() {
+    const qty = parseInt(document.getElementById('modal-qty-num').value) || 1;
+    if (pendingBarcode) addItem(pendingBarcode, qty);
+    closeModal();
+  }
+
+  function closeModal() {
+    document.getElementById('modal-bg').classList.remove('open');
+    pendingBarcode = null;
+  }
+
+  document.getElementById('modal-bg').addEventListener('click', e => {
+    if (e.target === document.getElementById('modal-bg')) closeModal();
+  });
+  document.getElementById('modal-qty-num').addEventListener('keydown', e => {
+    if (e.key === 'Enter') confirmModalScan();
+  });
+
+  // ── Table ──
+  function deleteItem(barcode) {
+    if (!confirm(`Remove ${barcode}?`)) return;
+    items = items.filter(i => i.barcode !== barcode);
+    save(); renderTable();
+  }
+  function updateQty(barcode, val) {
+    const item = items.find(i => i.barcode === barcode);
+    if (item) { item.qty = parseInt(val) || 0; save(); updateHeader(); }
+  }
+  function updateName(barcode, val) {
+    const item = items.find(i => i.barcode === barcode);
+    if (item) { item.name = val; save(); }
+  }
+
+  function renderTable() {
+    const q = document.getElementById('search-in').value.toLowerCase();
+    const filtered = items.filter(i =>
+      i.barcode.toLowerCase().includes(q) ||
+      (i.name||'').toLowerCase().includes(q)
+    );
+    const tbody = document.getElementById('tbl-body');
+    const empty = document.getElementById('empty-state');
+    if (!filtered.length) {
+      tbody.innerHTML = '';
+      empty.style.display = 'block';
+    } else {
+      empty.style.display = 'none';
+      tbody.innerHTML = filtered.map((item, idx) => `
+        <tr>
+          <td style="color:var(--muted);font-size:11px">${idx+1}</td>
+          <td class="barcode-cell">${item.barcode}</td>
+          <td>
+            <input style="background:transparent;border:none;color:var(--text);font-family:'DM Sans',sans-serif;font-size:13px;width:100%;outline:none;"
+              value="${(item.name||'').replace(/"/g,'&quot;')}" placeholder="add name…"
+              onchange="updateName('${item.barcode.replace(/'/g,"\\'")}', this.value)">
+          </td>
+          <td class="right">
+            <input type="number" class="inline-edit" value="${item.qty}" min="0"
+              onchange="updateQty('${item.barcode.replace(/'/g,"\\'")}', this.value)">
+          </td>
+          <td class="center" style="font-size:12px;color:var(--muted)">${item.scans}×</td>
+          <td class="center">
+            <button class="del-btn" onclick="deleteItem('${item.barcode.replace(/'/g,"\\'")}')">✕</button>
+          </td>
+        </tr>`).join('');
+    }
+    document.getElementById('filter-count').textContent =
+      q ? `${filtered.length} of ${items.length}` : `${items.length} items`;
+  }
+
+  // ── Export to Excel ──
+  function exportExcel() {
+    if (!items.length) { alert('No items to export yet.'); return; }
+    const data = [
+      ['Barcode', 'Name / Notes', 'Quantity', 'Times Scanned', 'First Scanned'],
+      ...items.map(i => [
+        i.barcode,
+        i.name || '',
+        i.qty,
+        i.scans,
+        new Date(i.ts).toLocaleString()
+      ])
+    ];
+    const ws = XLSX.utils.aoa_to_sheet(data);
+    ws['!cols'] = [{wch:20},{wch:28},{wch:12},{wch:15},{wch:22}];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Stock Count');
+    XLSX.writeFile(wb, `stock-count-${new Date().toISOString().slice(0,10)}.xlsx`);
+  }
+
+  // ── Clear ──
+  function clearAll() {
+    if (!items.length) return;
+    if (!confirm(`Clear all ${items.length} items? This cannot be undone.`)) return;
+    items = [];
+    localStorage.removeItem('stockcount');
+    save(); renderTable();
+  }
+
+  // ── Init ──
+  renderTable(); updateHeader();
+  document.getElementById('barcode-in').focus();
+</script>
+</body>
+</html>
